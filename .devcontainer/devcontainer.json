@@ -1,0 +1,12 @@
+{
+  "name": "Meme Studio Web",
+  "image": "mcr.microsoft.com/devcontainers/python:3.11",
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core && pip install -r requirements-web.txt && (test -f .env || cp .env.example .env)",
+  "forwardPorts": [8000],
+  "portsAttributes": {
+    "8000": { "label": "Meme Studio Web", "onAutoForward": "openBrowser" }
+  },
+  "customizations": {
+    "vscode": { "extensions": ["ms-python.python"] }
+  }
+}

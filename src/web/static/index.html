@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meme Studio — NÃO CÁ VÀNG</title>
+<style>
+  :root { --y:#E8F54A; --bg:#111; --card:#1c1c1c; --line:#333; --fg:#f2f2f2; --mut:#999; --err:#ff6b6b; --ok:#6bff9a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg); display:flex; min-height:100vh; }
+  nav { width:200px; background:#000; padding:16px 0; border-right:1px solid var(--line); flex-shrink:0; }
+  nav h1 { font-size:16px; color:var(--y); margin:0 16px 16px; }
+  nav a { display:block; padding:10px 16px; color:var(--fg); cursor:pointer; text-decoration:none; }
+  nav a.active { background:var(--y); color:#000; font-weight:700; }
+  main { flex:1; padding:24px; max-width:1100px; }
+  h2 { margin-top:0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:16px; margin-bottom:16px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:12px; }
+  .stat b { font-size:28px; color:var(--y); display:block; }
+  label { display:block; margin:10px 0 4px; color:var(--mut); font-size:13px; }
+  input, select, textarea { width:100%; background:#0d0d0d; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:8px; font:inherit; }
+  textarea { min-height:70px; resize:vertical; }
+  button { background:var(--y); color:#000; border:0; border-radius:6px; padding:8px 14px; font-weight:700; cursor:pointer; }
+  button.sec { background:#333; color:var(--fg); }
+  button.bad { background:var(--err); }
+  button:disabled { opacity:.5; cursor:wait; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .row > * { flex:0 0 auto; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mut); font-weight:500; font-size:13px; }
+  .tag { display:inline-block; padding:2px 8px; border-radius:10px; background:#333; font-size:12px; }
+  .muted { color:var(--mut); }
+  .scene { border:1px solid var(--line); border-radius:6px; padding:10px; margin-bottom:10px; }
+  .bar { height:8px; background:#333; border-radius:4px; overflow:hidden; min-width:80px; }
+  .bar i { display:block; height:100%; background:var(--y); }
+  #toast { position:fixed; right:16px; bottom:16px; background:#000; border:1px solid var(--y); padding:10px 14px; border-radius:6px; display:none; max-width:420px; }
+  #toast.err { border-color:var(--err); color:var(--err); }
+  video { max-height:70vh; max-width:100%; border-radius:6px; background:#000; }
+</style>
+</head>
+<body>
+<nav>
+  <h1>NÃO CÁ VÀNG<br><small class="muted">Meme Studio Web</small></h1>
+  <a data-page="dashboard">Dashboard</a>
+  <a data-page="channel">Channel Setup</a>
+  <a data-page="ideas">Ideas</a>
+  <a data-page="projects">Scripts &amp; Render</a>
+  <a data-page="queue">Job Queue</a>
+</nav>
+<main id="view"></main>
+<div id="toast"></div>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const view = $('#view');
+
+// Tạo phần tử an toàn: nội dung luôn qua textContent, không dùng innerHTML với dữ liệu động.
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid);
+  return el;
+}
+
+function toast(msg, isErr = false) {
+  const t = $('#toast');
+  t.textContent = msg; t.className = isErr ? 'err' : ''; t.style.display = 'block';
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 4000);
+}
+
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {},
+                               body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) {
+    let msg = r.statusText;
+    try { const j = await r.json(); msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail); } catch {}
+    throw new Error(msg);
+  }
+  return r.json();
+}
+
+// Chạy hành động, khóa nút trong lúc chờ, báo kết quả.
+async function act(btn, fn, okMsg) {
+  btn.disabled = true;
+  try { const r = await fn(); if (okMsg) toast(okMsg); return r; }
+  catch (e) { toast(e.message, true); }
+  finally { btn.disabled = false; }
+}
+
+let timer = null;
+const pages = {};
+
+function go(name) {
+  clearInterval(timer); timer = null;
+  document.querySelectorAll('nav a').forEach(a => a.classList.toggle('active', a.dataset.page === name));
+  location.hash = name;
+  view.replaceChildren();
+  pages[name]();
+}
+document.querySelectorAll('nav a').forEach(a => a.addEventListener('click', () => go(a.dataset.page)));
+
+// ---------- Dashboard ----------
+pages.dashboard = async () => {
+  view.append(h('h2', {}, 'Dashboard'));
+  const box = h('div', { class: 'grid' }); view.append(box);
+  const d = await api('GET', '/api/dashboard');
+  const p = d.projects;
+  const stat = (n, label) => h('div', { class: 'card stat' }, h('b', {}, String(n)), label);
+  box.append(
+    stat(d.ideas, 'Ý tưởng'), stat(d.ideas_new, 'Ý tưởng chưa dùng'),
+    stat(p.SCRIPT_DRAFT || 0, 'Kịch bản nháp'), stat(p.SCRIPT_APPROVED || 0, 'Kịch bản đã duyệt'),
+    stat(d.jobs_active, 'Job đang chạy/chờ'), stat(p.HUMAN_APPROVAL || 0, 'Video chờ duyệt'),
+    stat((p.READY_TO_PUBLISH || 0) + (p.EXPORTED || 0), 'Video đã duyệt'),
+    stat(d.jobs_failed + (p.RENDER_FAILED || 0) + (p.GENERATION_FAILED || 0), 'Lỗi'),
+  );
+  const b = h('button', { onclick: () => act(b, async () => {
+    const r = await api('POST', '/api/queue/batch');
+    toast(r.queued ? `Đã đưa ${r.queued} video vào hàng đợi` : 'Không có kịch bản đã duyệt đang chờ', !r.queued);
+  }) }, 'Tạo batch 5 video');
+  view.append(b);
+};
+
+// ---------- Channel ----------
+pages.channel = async () => {
+  view.append(h('h2', {}, 'Channel Setup'));
+  const c = await api('GET', '/api/channel');
+  const fields = [['name', 'Tên kênh'], ['audience', 'Đối tượng'], ['language', 'Ngôn ngữ'],
+    ['brand_color', 'Màu thương hiệu (#RRGGBB)'], ['font_path', 'Đường dẫn font (.ttf)'],
+    ['default_cta', 'CTA mặc định'], ['default_hashtags', 'Hashtag mặc định']];
+  const inputs = {};
+  const card = h('div', { class: 'card' });
+  for (const [k, label] of fields) { inputs[k] = h('input', { value: c[k] }); card.append(h('label', {}, label), inputs[k]); }
+  const desc = h('textarea', {}); desc.value = c.description;
+  const dur = h('input', { type: 'number', min: 5, max: 90, value: c.target_duration_seconds });
+  card.append(h('label', {}, 'Mô tả kênh'), desc, h('label', {}, 'Độ dài mục tiêu (giây)'), dur);
+  const save = h('button', { style: 'margin-top:14px', onclick: () => act(save, () => {
+    const body = { description: desc.value.trim(), target_duration_seconds: +dur.value };
+    for (const [k] of fields) body[k] = inputs[k].value.trim();
+    return api('PUT', '/api/channel', body);
+  }, 'Đã lưu cấu hình kênh') }, 'Lưu');
+  card.append(save);
+  view.append(card);
+};
+
+// ---------- Ideas ----------
+pages.ideas = async () => {
+  view.append(h('h2', {}, 'Ideas'));
+  const meta = await api('GET', '/api/meta');
+  const pillar = h('select', {}, meta.pillars.map(p => h('option', {}, p)));
+  const level = h('select', {}, meta.levels.map(l => h('option', { selected: l === 'vừa' }, l)));
+  const topic = h('input', { placeholder: 'Chủ đề / từ khóa (tuỳ chọn)' });
+  const count = h('input', { type: 'number', min: 1, max: 10, value: 5, style: 'width:80px' });
+  const list = h('div', { class: 'card' });
+  const gen = h('button', { onclick: () => act(gen, async () => {
+    const r = await api('POST', '/api/ideas/generate', { pillar: pillar.value, topic: topic.value, count: +count.value, level: level.value });
+    toast(`Tạo ${r.generated} ý tưởng, lưu ${r.saved} (bỏ trùng)`);
+    await load();
+  }) }, 'Tạo ý tưởng');
+  view.append(h('div', { class: 'card' },
+    h('div', { class: 'row' }, pillar, level, count), h('div', { style: 'margin:10px 0' }, topic), gen), list);
+
+  async function load() {
+    const ideas = await api('GET', '/api/ideas');
+    list.replaceChildren(ideas.length ? h('table', {},
+      h('tr', {}, ['Tiêu đề', 'Trụ cột', 'Trạng thái', ''].map(t => h('th', {}, t))),
+      ideas.map(i => {
+        const b = h('button', { class: 'sec', onclick: () => act(b, async () => {
+          const r = await api('POST', `/api/ideas/${i.id}/script`);
+          toast(`Đã tạo kịch bản #${r.project_id}`); go('projects');
+        }) }, 'Tạo kịch bản');
+        return h('tr', {}, h('td', {}, h('b', {}, i.title), h('div', { class: 'muted' }, i.summary)),
+          h('td', {}, i.pillar), h('td', {}, h('span', { class: 'tag' }, i.status)), h('td', {}, b));
+      })) : h('span', { class: 'muted' }, 'Chưa có ý tưởng.'));
+  }
+  load();
+};
+
+// ---------- Projects ----------
+const STATUS_VN = { SCRIPT_DRAFT: 'Nháp', SCRIPT_APPROVED: 'Đã duyệt kịch bản', RENDERING: 'Đang render',
+  RENDER_FAILED: 'Render lỗi', GENERATION_FAILED: 'Tạo asset lỗi', HUMAN_APPROVAL: 'Chờ duyệt video',
+  READY_TO_PUBLISH: 'Sẵn sàng đăng', EXPORTED: 'Đã xuất gói', PUBLISHED: 'Đã đăng' };
+
+pages.projects = async () => {
+  view.append(h('h2', {}, 'Scripts & Render'));
+  const box = h('div', {}); view.append(box);
+  async function load() {
+    const ps = await api('GET', '/api/projects');
+    box.replaceChildren(ps.length ? h('div', { class: 'card' }, h('table', {},
+      h('tr', {}, ['#', 'Tiêu đề', 'Trạng thái', ''].map(t => h('th', {}, t))),
+      ps.map(p => h('tr', {}, h('td', {}, p.id),
+        h('td', {}, p.title, p.error ? h('div', { style: 'color:var(--err)' }, p.error) : null),
+        h('td', {}, h('span', { class: 'tag' }, STATUS_VN[p.status] || p.status)),
+        h('td', {}, h('button', { class: 'sec', onclick: () => open(p.id) }, 'Mở')))))) : h('span', { class: 'muted' }, 'Chưa có project. Tạo từ tab Ideas.'));
+  }
+  async function open(id) {
+    const [p, script] = await Promise.all([
+      api('GET', '/api/projects').then(l => l.find(x => x.id === id)),
+      api('GET', `/api/projects/${id}/script`)]);
+    const editable = p.status === 'SCRIPT_DRAFT';
+    const f = {};
+    const field = (obj, k, tag = 'input', extra = {}) => {
+      const el = h(tag, { ...extra, disabled: !editable }); el.value = obj[k] ?? ''; return el;
+    };
+    f.title = field(script, 'title'); f.hook = field(script, 'hook'); f.caption = field(script, 'caption', 'textarea');
+    f.hashtags = field({ h: script.hashtags.join(' ') }, 'h');
+    const scenes = script.scenes.map(sc => ({
+      sc, speaker: field(sc, 'speaker'), duration: field(sc, 'duration_seconds', 'input', { type: 'number', step: '0.5', min: 0.5, max: 15 }),
+      dialogue: field(sc, 'dialogue', 'textarea'), subtitle: field(sc, 'subtitle'), visual: field(sc, 'visual_prompt', 'textarea'),
+    }));
+    const collect = () => {
+      script.title = f.title.value; script.hook = f.hook.value; script.caption = f.caption.value;
+      script.hashtags = f.hashtags.value.split(/\s+/).filter(Boolean);
+      scenes.forEach(s => { Object.assign(s.sc, { speaker: s.speaker.value, duration_seconds: +s.duration.value,
+        dialogue: s.dialogue.value, subtitle: s.subtitle.value, visual_prompt: s.visual.value }); });
+      return script;
+    };
+    const buttons = h('div', { class: 'row', style: 'margin-top:12px' });
+    const mk = (label, cls, fn, msg) => { const b = h('button', { class: cls, onclick: () => act(b, async () => { await fn(); await open(id); }, msg) }, label); return b; };
+    if (editable) {
+      buttons.append(
+        mk('Lưu kịch bản', 'sec', () => api('PUT', `/api/projects/${id}/script`, collect()), 'Đã lưu'),
+        mk('Duyệt kịch bản', '', async () => { await api('PUT', `/api/projects/${id}/script`, collect()); await api('POST', `/api/projects/${id}/approve-script`); }, 'Đã duyệt kịch bản'));
+    }
+    if (['SCRIPT_APPROVED', 'RENDER_FAILED', 'GENERATION_FAILED'].includes(p.status))
+      buttons.append(mk('Tạo video (đưa vào hàng đợi)', '', () => api('POST', `/api/projects/${id}/enqueue`), 'Đã đưa vào hàng đợi'));
+    if (p.status === 'HUMAN_APPROVAL')
+      buttons.append(mk('Duyệt video', '', () => api('POST', `/api/projects/${id}/approve-video`), 'Đã duyệt video'),
+        mk('Từ chối (về nháp)', 'bad', () => api('POST', `/api/projects/${id}/reject-video`), 'Đã từ chối'));
+    if (['READY_TO_PUBLISH', 'EXPORTED'].includes(p.status))
+      buttons.append(mk('Xuất gói đăng thủ công', '', async () => { const r = await api('POST', `/api/projects/${id}/export`); toast('Đã xuất: ' + r.dir); }));
+    buttons.append(h('button', { class: 'sec', onclick: () => { box.replaceChildren(); load(); } }, 'Đóng'));
+
+    const media = p.has_video ? h('div', { class: 'card' }, h('video', { controls: true, src: `/api/projects/${id}/video?t=${Date.now()}` })) : null;
+    box.replaceChildren(
+      h('div', { class: 'card' },
+        h('div', { class: 'row' }, h('h3', { style: 'margin:0' }, `#${id}`), h('span', { class: 'tag' }, STATUS_VN[p.status] || p.status)),
+        p.error ? h('p', { style: 'color:var(--err)' }, p.error) : null,
+        editable ? null : h('p', { class: 'muted' }, 'Chỉ sửa được khi kịch bản ở trạng thái Nháp.'),
+        h('label', {}, 'Tiêu đề'), f.title, h('label', {}, 'Hook'), f.hook,
+        h('label', {}, 'Caption'), f.caption, h('label', {}, 'Hashtag (cách nhau bằng dấu cách)'), f.hashtags),
+      media,
+      scenes.map(s => h('div', { class: 'scene' },
+        h('b', {}, `Cảnh ${s.sc.scene_number}`),
+        h('div', { class: 'row' }, h('div', {}, h('label', {}, 'Nhân vật'), s.speaker), h('div', {}, h('label', {}, 'Giây'), s.duration)),
+        h('label', {}, 'Lời thoại'), s.dialogue, h('label', {}, 'Phụ đề'), s.subtitle, h('label', {}, 'Prompt hình ảnh'), s.visual)),
+      buttons);
+  }
+  load();
+};
+
+// ---------- Queue ----------
+pages.queue = async () => {
+  view.append(h('h2', {}, 'Job Queue'));
+  const body = h('div', { class: 'card' });
+  const batch = h('button', { onclick: () => act(batch, async () => {
+    const r = await api('POST', '/api/queue/batch');
+    toast(r.queued ? `Đã đưa ${r.queued} video vào hàng đợi` : 'Không có kịch bản đã duyệt đang chờ', !r.queued); load(); }) }, 'Tạo batch 5 video');
+  const retry = h('button', { class: 'sec', onclick: () => act(retry, async () => {
+    const r = await api('POST', '/api/queue/retry'); toast(`Đã đưa lại ${r.requeued} job`); load(); }) }, 'Retry job lỗi');
+  view.append(h('div', { class: 'row', style: 'margin-bottom:12px' }, batch, retry), body);
+  async function load() {
+    const jobs = await api('GET', '/api/jobs');
+    body.replaceChildren(jobs.length ? h('table', {},
+      h('tr', {}, ['Job', 'Project', 'Trạng thái', 'Lần thử', 'Tiến độ', 'Lỗi'].map(t => h('th', {}, t))),
+      jobs.map(j => h('tr', {}, h('td', {}, j.id), h('td', {}, `#${j.project_id} ${j.title}`),
+        h('td', {}, h('span', { class: 'tag' }, j.status)), h('td', {}, `${j.attempts}/${j.max_attempts}`),
+        h('td', {}, h('div', { class: 'bar' }, h('i', { style: `width:${+j.progress || 0}%` }))),
+        h('td', { style: 'color:var(--err)' }, j.error)))) : h('span', { class: 'muted' }, 'Chưa có job.'));
+  }
+  load(); timer = setInterval(load, 2000);
+};
+
+go(pages[location.hash.slice(1)] ? location.hash.slice(1) : 'dashboard');
+</script>
+</body>
+</html>

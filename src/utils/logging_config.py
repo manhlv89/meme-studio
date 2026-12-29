@@ -1,0 +1,16 @@
+import logging
+from logging.handlers import RotatingFileHandler
+
+from config.settings import settings
+
+
+def setup_logging() -> None:
+    settings.logs_dir.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(
+        settings.logs_dir / "app.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8"
+    )
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    root.addHandler(handler)
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # không log URL/key
